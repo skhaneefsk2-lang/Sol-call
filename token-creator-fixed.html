@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="te">
+<head>
+  <meta charset="UTF-8" />
+  <title>Solana SPL Token Creator - No Image (Fixed)</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 20px; background: #111; color: #fff; }
+    input, select, button { margin: 10px 0; padding: 10px; width: 300px; }
+    button { background: #00d1b2; border: none; color: white; cursor: pointer; }
+    #status { margin-top: 20px; color: #ffcc00; font-weight: bold; }
+    a { color: #00d1b2; }
+  </style>
+</head>
+<body>
+  <h2>Solana SPL Token Create (Image లేకుండా) - Devnet లో Free</h2>
+  <p>Mainnet లో చిన్న fees (~0.002-0.01 SOL) ఉంటాయి. Devnet లో airdrop SOL తీసుకొని free గా test చేయి.</p>
+
+  <label>Network:</label><br>
+  <select id="network">
+    <option value="devnet">Devnet (Free)</option>
+    <option value="mainnet">Mainnet (Fees ఉంటాయి)</option>
+  </select><br>
+
+  <label>Name:</label><br><input id="name" value="MyTeluguToken" /><br>
+  <label>Symbol (max 8 chars):</label><br><input id="symbol" value="MTT" maxlength="8" /><br>
+  <label>Decimals:</label><br><input id="decimals" type="number" value="9" min="0" max="9" /><br>
+  <label>Supply (tokens):</label><br><input id="supply" type="number" value="100000000000" /><br>
+
+  <button onclick="createToken()">Token Create చేయి</button>
+
+  <div id="status">Status: Ready...</div>
+  <div id="mintAddress"></div>
+
+  <script type="module">
+    import { Connection, Transaction, PublicKey } from 'https://cdn.jsdelivr.net/npm/@solana/web3.js@1.98.4/+esm';
+    import * as splToken from 'https://cdn.jsdelivr.net/npm/@solana/spl-token@0.4.8/+esm';
+    import { createCreateMetadataAccountV3Instruction, findMetadataPda } from 'https://cdn.jsdelivr.net/npm/@metaplex-foundation/mpl-token-metadata@3.5.1/+esm';
+
+    async function createToken() {
+      const status = document.getElementById('status');
+      status.innerHTML = 'Connecting to Phantom...';
+
+      try {
+        if (!window.solana || !window.solana.isPhantom) {
+          alert("Phantom Wallet install చేయి బ్రో!");
+          status.innerHTML = 'Error: Phantom not found.';
+          return;
+        }
+
+        await window.solana.connect();
+        const publicKey = window.solana.publicKey;
+        status.innerHTML = `Wallet Connected: ${publicKey.toBase58().slice(0,6)}...`;
+
+        const network = document.getElementById('network').value;
+        const url = network === 'devnet' 
+          ? 'https://api.devnet.solana.com' 
+          : 'https://api.mainnet-beta.solana.com';
+
+        const connection = new Connection(url, 'confirmed');
+
+        const name = document.getElementById('name').value.trim() || "MyTestToken";
+        const symbol = document.getElementById('symbol').value.trim() || "MTT";
+        const decimals = parseInt(document.getElementById('decimals').value) || 9;
+        const supplyInput = document.getElementById('supply').value.trim() || "1000000000";
+        const supply = BigInt(supplyInput) * (10n ** BigInt(decimals));
+
+        status.innerHTML = 'Mint Account Creating... (5-15 sec వెయిట్ చేయి)';
+
+        // Create Mint (Token-2022)
+        const mintKeypair = splToken.generateSigner(); // Or use Keypair.generate() if needed
+        const mint = await splToken.createMint(
+          connection,
+          window.solana, // payer + signer
+          publicKey,     // mint authority
+          null,          // freeze authority
+          decimals,
+          mintKeypair,
+          { commitment: 'confirmed' },
+          splToken.TOKEN_2022_PROGRAM_ID
+        );
+
+        status.innerHTML = 'Mint Created! Adding Metadata (no image)...';
+
+        // Metadata (empty uri = no image)
+        const metadataPDA = findMetadataPda({ mint, tokenProgramId: splToken.TOKEN_2022_PROGRAM_ID });
+
+        const metadataTx = new Transaction().add(
+          createCreateMetadataAccountV3Instruction(
+            {
+              metadata: metadataPDA,
+              mint,
+              mintAuthority: publicKey,
+              payer: publicKey,
+              updateAuthority: publicKey,
+            },
+            {
+              createMetadataAccountArgsV3: {
+                data: {
+                  name,
+                  symbol,
+                  uri: "",
+                  sellerFeeBasisPoints: 0,
+                  creators: null,
+                  collection: null,
+                  uses: null
+                },
+                isMutable: true,
+                collectionDetails: null
+              }
+            }
+          )
+        );
+
+        const sigMeta = await window.solana.signAndSendTransaction(metadataTx);
+        await connection.confirmTransaction(sigMeta.signature);
+
+        status.innerHTML = 'Metadata Added! Creating ATA & Minting Supply...';
+
+        // ATA & Mint supply
+        const ata = await splToken.getOrCreateAssociatedTokenAccount(
+          connection,
+          window.solana,
+          mint,
+          publicKey,
+          false,
+          'confirmed',
+          {},
+          splToken.TOKEN_2022_PROGRAM_ID
+        );
+
+        await splToken.mintTo(
+          connection,
+          window.solana,
+          mint,
+          ata.address,
+          publicKey,
+          supply,
+          [],
+          {},
+          splToken.TOKEN_2022_PROGRAM_ID
+        );
+
+        status.innerHTML = `Success! 🎉 Mint Address: ${mint.toBase58()}`;
+        document.getElementById('mintAddress').innerHTML = 
+          `<a href="https://solscan.io/token/${mint.toBase58()}?cluster=${network}" target="_blank">Solscan లో చూడు</a>`;
+
+      } catch (err) {
+        status.innerHTML = `Error: ${err.message || err}`;
+        console.error(err);
+      }
+    }
+  </script>
+</body>
+</html>
